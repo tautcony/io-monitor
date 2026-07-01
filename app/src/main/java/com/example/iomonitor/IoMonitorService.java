@@ -24,7 +24,7 @@ public final class IoMonitorService extends Service {
     private static final int NOTIFICATION_ID = 1001;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final IoSampler sampler = new IoSampler();
+    private IoSampler sampler;
     private WindowManager windowManager;
     private TextView overlay;
     private WindowManager.LayoutParams params;
@@ -57,6 +57,7 @@ public final class IoMonitorService extends Service {
         super.onCreate();
         createNotificationChannel();
         startForeground(NOTIFICATION_ID, buildNotification());
+        sampler = new IoSampler(getFilesDir());
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
             return;

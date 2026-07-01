@@ -15,12 +15,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
-    private final IoSampler sampler = new IoSampler();
+    private IoSampler sampler;
     private TextView status;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sampler = new IoSampler(getFilesDir());
         requestNotificationPermission();
         setContentView(createContent());
         refreshStatus();

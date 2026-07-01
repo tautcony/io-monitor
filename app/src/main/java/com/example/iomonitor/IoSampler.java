@@ -15,7 +15,12 @@ import java.util.Map;
 final class IoSampler {
     private static final int SECTOR_BYTES = 512;
 
+    private final File bridgeFile;
     private IoSnapshot previous;
+
+    IoSampler(File filesDir) {
+        this.bridgeFile = new File(filesDir, "io_snapshot.txt");
+    }
 
     String formatForOverlay() {
         IoSnapshot old = previous;
@@ -31,12 +36,19 @@ final class IoSampler {
         List<String> readable = new ArrayList<>();
         List<String> denied = new ArrayList<>();
 
-        BlockStats blockStats = readBlockStats(readable, denied);
-        Map<String, Long> vmstat = readKeyValueFile("/proc/vmstat", readable, denied);
+        BridgeSnapshot bridge = readBridgeSnapshot(readable, denied);
+        BlockStats blockStats = bridge.blockStats;
+        Map<String, Long> vmstat = bridge.vmstat;
+        if (!bridge.available) {
+            blockStats = readBlockStats(readable, denied);
+            vmstat = readKeyValueFile("/proc/vmstat", readable, denied);
+        }
         Map<String, Long> meminfo = readKeyValueFile("/proc/meminfo", readable, denied);
-        probeUnreadable("/proc/diskstats", denied);
-        probeUnreadable("/proc/pressure/io", denied);
-        probeUnreadable("/sys/fs/f2fs", denied);
+        if (!bridge.available) {
+            probeUnreadable("/proc/diskstats", denied);
+            probeUnreadable("/proc/pressure/io", denied);
+            probeUnreadable("/sys/fs/f2fs", denied);
+        }
 
         return new IoSnapshot(
                 SystemClock.elapsedRealtime(),
@@ -53,6 +65,26 @@ final class IoSampler {
                 value(meminfo, "MemAvailable"),
                 join(readable),
                 join(denied));
+    }
+
+    private BridgeSnapshot readBridgeSnapshot(List<String> readable, List<String> denied) {
+        Map<String, Long> values = readKeyValueFile(bridgeFile.getAbsolutePath(), readable, denied);
+        BridgeSnapshot snapshot = new BridgeSnapshot();
+        long timestampMs = value(values, "time_ms");
+        if (timestampMs <= 0 || System.currentTimeMillis() - timestampMs > 5000) {
+            snapshot.available = false;
+            return snapshot;
+        }
+        snapshot.available = true;
+        snapshot.blockStats.sectorsRead = value(values, "sectors_read");
+        snapshot.blockStats.sectorsWritten = value(values, "sectors_written");
+        snapshot.blockStats.ioBusyMs = value(values, "io_busy_ms");
+        snapshot.blockStats.weightedIoMs = value(values, "weighted_io_ms");
+        snapshot.vmstat.put("pgpgin", value(values, "pgpgin"));
+        snapshot.vmstat.put("pgpgout", value(values, "pgpgout"));
+        snapshot.vmstat.put("pswpin", value(values, "pswpin"));
+        snapshot.vmstat.put("pswpout", value(values, "pswpout"));
+        return snapshot;
     }
 
     private String formatDelta(IoSnapshot old, IoSnapshot current) {
@@ -180,7 +212,7 @@ final class IoSampler {
         return Math.max(min, Math.min(max, value));
     }
 
-    private static String join(List<String> values) {
+    private String join(List<String> values) {
         if (values.isEmpty()) {
             return "-";
         }
@@ -194,8 +226,9 @@ final class IoSampler {
         return builder.toString();
     }
 
-    private static String shorten(String value) {
-        return value.replace("/sys/block/", "")
+    private String shorten(String value) {
+        return value.replace(bridgeFile.getAbsolutePath(), "bridge")
+                .replace("/sys/block/", "")
                 .replace("/stat", "")
                 .replace("/proc/", "proc:")
                 .replace("/sys/fs/", "sysfs:");
@@ -206,5 +239,11 @@ final class IoSampler {
         long sectorsWritten;
         long ioBusyMs;
         long weightedIoMs;
+    }
+
+    private static final class BridgeSnapshot {
+        boolean available;
+        final BlockStats blockStats = new BlockStats();
+        final Map<String, Long> vmstat = new HashMap<>();
     }
 }
